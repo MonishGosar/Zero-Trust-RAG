@@ -1,5 +1,7 @@
 # Folio: Zero Trust RAG
 
+[Back to the README](README.md#architecture)
+
 Authorization is enforced before any chunk enters model context. The API and
 Qdrant enforce access; the LLM does not decide permissions.
 
@@ -10,12 +12,16 @@ flowchart TD
     AUTH --> ID[Resolve current tenant and roles from SQLite]
     ID --> SCOPE[Resolve authorized, ready document IDs]
     SCOPE --> FILTER[Qdrant search with tenant AND ACL filter]
-    FILTER --> CONTEXT[Only authorized passages / bounded context]
+    FILTER --> RECHECK[Recheck current session and catalog policy]
+    RECHECK --> CONTEXT[Only authorized passages / bounded context]
     CONTEXT --> AUDIT[Persist retrieval audit]
     AUDIT -->|Success and nonempty context| LLM[Azure OpenAI]
     AUDIT -->|Empty context| EMPTY[No authorized supporting passages]
-    LLM --> VALIDATE[Validate citation references and UI vocabulary]
-    VALIDATE --> ANSWER[Cited text / charts / tables / security trace]
+    LLM --> VALIDATE[Validate citations, UI vocabulary and optional financial literals]
+    VALIDATE --> RELEASE[Recheck current session and catalog policy before release]
+    RELEASE -->|Still authorized| ANSWER[Cited text / charts / tables / security trace]
+    RECHECK -->|Revoked| DENY[Withhold result]
+    RELEASE -->|Revoked| DENY
     ANSWER --> UI
     ADMIN[Authenticated administrator] --> ACL[Validate upload and document ACL]
     ACL --> PARSE[Docling / conservative native parser]
@@ -24,6 +30,20 @@ flowchart TD
     EMBED --> QDRANT[Qdrant vectors and ACL payloads]
     QDRANT --> FILTER
 ```
+
+## Code map
+
+| Area | Responsibility |
+| --- | --- |
+| [`backend/main.py`](backend/main.py) | API routes, document access, retrieval, request gates, and answer orchestration. |
+| [`backend/security.py`](backend/security.py) | Accounts, password hashing, sessions, roles, and document policy checks. |
+| [`backend/catalog.py`](backend/catalog.py) | SQLite document metadata, chunks, and audit storage. |
+| [`backend/ingestion.py`](backend/ingestion.py) / [`backend/parsing.py`](backend/parsing.py) | In-process ingestion workers, parsing, chunking, and indexing. |
+| [`backend/vectors.py`](backend/vectors.py) | Qdrant storage and tenant/access filters. |
+| [`backend/azure.py`](backend/azure.py) / [`backend/evidence.py`](backend/evidence.py) | Azure requests, answer/citation validation, and optional literal checks. |
+| [`frontend/src/components/workspace.tsx`](frontend/src/components/workspace.tsx) | Document workspace, sources, Trust summary, and Access Map. |
+| [`sdk/python/`](sdk/python/) | Preview asynchronous client with per-user Folio sessions. |
+| [`frontend/e2e/`](frontend/e2e/) | Browser permission and citation journeys. |
 
 ## Access policy
 
